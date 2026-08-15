@@ -28,6 +28,7 @@ import {
 import { aiExtract, aiNba, aiTranscribe } from "@/lib/ai/client";
 import { Deal, Meeting, MeetingExtraction, NBAResult, TranscriptSegment } from "@/lib/types";
 import { Card, Chip, StageBadge } from "@/components/ui";
+import { dealForecast, dealProbability } from "@/lib/crm";
 
 type Mode = "pick" | "record" | "paste" | "processing" | "done";
 type Phase = "transcribing" | "extracting" | "crm" | "nba" | "done";
@@ -43,6 +44,12 @@ const FIELD_LABELS: [keyof MeetingExtraction, string][] = [
   ["stage", "銷售階段"],
   ["timeline", "時程"],
   ["decisionMaker", "決策者"],
+  ["painPoints", "痛點"],
+  ["competitorMentioned", "提及競品"],
+  ["decisionCriteria", "決策標準"],
+  ["sentimentTone", "會議氛圍"],
+  ["urgencyLevel", "急迫程度"],
+  ["riskFlags", "風險警示"],
 ];
 
 export default function NewMeetingPage() {
@@ -133,7 +140,51 @@ export default function NewMeetingPage() {
       owner: "張予安",
       createdAt: now.toISOString(),
       nextFollowUp: new Date(now.getTime() + 3 * 86400000).toISOString(),
+      dealName: `${ext.company || DEMO_DEAL_BASE.company}｜${ext.plan || "單次專案"}`,
+      dealType: ext.dealType === "既有客戶增購" ? "既有客戶增購" : "新客開發",
+      leadSource: ["主動開發", "客戶轉介", "官網詢問", "活動名單", "合作夥伴"].includes(ext.leadSource ?? "")
+        ? (ext.leadSource as Deal["leadSource"])
+        : "主動開發",
+      probability: ext.probability,
+      forecastCategory: ext.forecastCategory,
+      expectedCloseDate: ext.expectedCloseDate,
+      nextStep: ext.nextActions[0],
+      lastActivityAt: now.toISOString(),
+      nextActivity: "追蹤會議",
+      priority: ext.priority ?? (budgetNum >= 1_000_000 ? "high" : budgetNum >= 500_000 ? "medium" : "low"),
+      industry: ext.industry,
+      employeeRange: ext.employeeRange,
+      contactEmail: ext.contactEmail,
+      contactPhone: ext.contactPhone,
+      preferredChannel: ["Email", "LINE", "電話", "會議"].includes(ext.preferredChannel ?? "")
+        ? (ext.preferredChannel as Deal["preferredChannel"])
+        : "會議",
+      products: [ext.plan || "單次專案"],
+      painPoints: ext.painPoints,
+      successMetrics: ext.successMetrics,
+      decisionCriteria: ext.decisionCriteria,
+      competitors: ext.competitors,
+      procurementProcess: ext.procurementProcess,
+      tags: [ext.customerType || "品牌方", ext.plan || "單次專案"],
+      recordSource: "AI 會議抽取",
+      companySize: ext.companySize,
+      annualRevenueRange: ext.annualRevenueRange,
+      currentToolsInUse: ext.currentToolsInUse,
+      contactDepartment: ext.contactDepartment,
+      contactRole: ext.contactRole,
+      additionalStakeholders: ext.additionalStakeholders,
+      proposedSolution: ext.proposedSolution,
+      budgetConfirmed: ext.budgetConfirmed,
+      decisionMakerName: ext.decisionMaker,
+      competitorMentioned: ext.competitorMentioned,
+      urgencyLevel: ext.urgencyLevel,
+      sentimentTone: ext.sentimentTone,
+      riskFlags: ext.riskFlags,
+      keyQuotes: ext.keyQuotes,
+      meetingSummary: ext.meetingSummary,
     };
+    deal.probability ??= dealProbability(deal);
+    deal.forecastCategory ??= dealForecast(deal);
 
     // NBA
     setPhase("nba");

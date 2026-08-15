@@ -2,7 +2,20 @@
 // 分佈調校成與 pitch 敘事一致（品牌方＋年約 ~21 天 / ~28%；行銷公司＋單次專案 ~92 天 / ~10%）。
 // 所有儀表板數字都從這批案件「推導」出來，因此 funnel、轉換率、成交週期天生自洽。
 
-import { CustomerType, Deal, PlanType, Stage, StageEvent } from "@/lib/types";
+import {
+  AnnualRevenueRange,
+  BudgetConfirmed,
+  CompanySizeRange,
+  ContactDepartment,
+  ContactRole,
+  CustomerType,
+  Deal,
+  PlanType,
+  SentimentTone,
+  Stage,
+  StageEvent,
+  UrgencyLevel,
+} from "@/lib/types";
 
 // mulberry32：小而穩定的 seeded PRNG
 function mulberry32(seed: number) {
@@ -56,6 +69,23 @@ const OWNERS = ["張予安", "劉哲瑋", "林芳瑜", "陳威廷", "黃郁婷"]
 const NEEDS_BRAND = ["品牌年度內容經營", "新品上市整合行銷", "電商轉換率優化", "社群內容全年代操", "品牌影音內容製作"];
 const NEEDS_AGENCY = ["專案外包協作", "影音製作支援", "大型檔期人力支援", "白牌內容製作", "投放素材量產"];
 const OBJECTION_POOL = ["價格比同業高", "導入時間有疑慮", "內部還要比價", "決策者尚未參與", "既有供應商合約未到期", "對成效指標有疑慮", "預算要等下季"];
+
+// ===== CRM 欄位擴充：確定性衍生新欄位所需的對照表／選項池 =====
+const INDUSTRY_BY_BRAND_SUFFIX: Record<string, string> = {
+  食品: "零售電商", 生活: "零售電商", 保養: "零售電商", 家居: "零售電商", 服飾: "零售電商",
+  飲品: "餐飲", 寵物: "零售電商", 母嬰: "零售電商", 運動: "零售電商", 科技: "科技軟體",
+  美妝: "零售電商", 傢俱: "零售電商", 選物: "零售電商", 烘焙: "餐飲", 茶業: "餐飲",
+};
+const CONTACT_ROLE_BY_ROLE: Record<string, string> = {
+  行銷經理: "使用者", 品牌經理: "使用者", 行銷總監: "內部推薦人（Champion）", 電商負責人: "決策者", 營運經理: "影響者",
+  專案總監: "影響者", 業務總監: "經濟買家", 客戶總監: "影響者", 營運長: "經濟買家", 創辦人: "決策者",
+};
+const COMPANY_SIZES = ["1-10", "11-50", "51-200", "201-500", "500以上"] as const;
+const CURRENT_TOOLS_BRAND = ["Meta 廣告", "官網／電商平台", "LINE 官方帳號", "IG 自營"];
+const CURRENT_TOOLS_AGENCY = ["內部剪輯團隊", "外部工作室配合", "接案平台"];
+const COMPETITOR_POOL = ["既有供應商／工作室", "另一家代理商比價中", "同業競品方案"];
+const PAIN_POOL_BRAND = ["內部行銷團隊人力吃緊，內容量能不足", "過去合作成效不穩定、缺乏數據追蹤", "檔期一到內容產出經常延遲", "社群經營仰賴單一窗口，缺乏系統化流程"];
+const PAIN_POOL_AGENCY = ["尖峰檔期內部產能無法消化", "既有配合夥伴交期不穩定", "客戶要求量大但預算有限", "白牌交付品質參差不齊"];
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -136,6 +166,66 @@ export function generateDeals(now: Date): Deal[] {
     if (rand() < 0.2) objections.push(OBJECTION_POOL[Math.floor(rand() * OBJECTION_POOL.length)]);
 
     const open = finalStage !== "won" && finalStage !== "lost";
+    const probability = ({ lead: 10, meeting: 25, proposal: 55, negotiation: 80, won: 100, lost: 0 } as const)[finalStage];
+    const priority = budget >= 1_000_000 ? "high" : budget >= 500_000 ? "medium" : "low";
+    const source = (["主動開發", "客戶轉介", "官網詢問", "活動名單"] as const)[Math.floor(rand() * 4)];
+    const nextFollowUp = open ? new Date(end.getTime() + (1 + Math.floor(rand() * 10)) * DAY).toISOString() : undefined;
+    const decisionMakerMet = rand() < (finalStage === "won" ? 0.72 : 0.38);
+    const role2 = role; // 供 CONTACT_ROLE_BY_ROLE 對照使用
+
+    // ---- CRM 欄位擴充：公司資訊 ----
+    const industry: string = isBrand ? INDUSTRY_BY_BRAND_SUFFIX[company.slice(-2)] ?? "零售電商" : "專業服務";
+    const companySize: CompanySizeRange = COMPANY_SIZES[Math.min(3, Math.floor(rand() * rand() * 4))]; // 偏小型分佈
+    const annualRevenueRange: AnnualRevenueRange =
+      budget >= 1_000_000 ? "1億-5億" : budget >= 400_000 ? "1000萬-1億" : rand() < 0.15 ? "未知" : "1000萬以下";
+    const currentToolsInUse: string[] = (() => {
+      const pool = isBrand ? CURRENT_TOOLS_BRAND : CURRENT_TOOLS_AGENCY;
+      const count = rand() < 0.3 ? 0 : rand() < 0.7 ? 1 : 2;
+      const picked = new Set<string>();
+      while (picked.size < count) picked.add(pool[Math.floor(rand() * pool.length)]);
+      return [...picked];
+    })();
+
+    // ---- 窗口資訊 ----
+    const contactDepartment: ContactDepartment = isBrand
+      ? (["行銷", "營運", "經營層"] as const)[Math.floor(rand() * 3)]
+      : (["營運", "業務銷售", "經營層"] as const)[Math.floor(rand() * 3)];
+    const contactRole: ContactRole = (CONTACT_ROLE_BY_ROLE[role2] as ContactRole) ?? "影響者";
+
+    // ---- 商機資訊 ----
+    const budgetConfirmed: BudgetConfirmed =
+      finalStage === "negotiation" || finalStage === "won"
+        ? "已確認"
+        : finalStage === "proposal"
+        ? (rand() < 0.6 ? "估算中" : "已確認")
+        : rand() < 0.5
+        ? "估算中"
+        : "未提及";
+    const decisionMakerName = decisionMakerMet ? `已到場（${contact} ${role}）` : `未到場（${role}，需邀請）`;
+    const competitorMentioned: string[] = rand() < 0.28 ? [COMPETITOR_POOL[Math.floor(rand() * COMPETITOR_POOL.length)]] : [];
+    const painPointsPool = isBrand ? PAIN_POOL_BRAND : PAIN_POOL_AGENCY;
+    const painPoints: string[] = [painPointsPool[Math.floor(rand() * painPointsPool.length)]];
+    if (rand() < 0.35) {
+      const second = painPointsPool[Math.floor(rand() * painPointsPool.length)];
+      if (!painPoints.includes(second)) painPoints.push(second);
+    }
+
+    // ---- AI 洞察 ----
+    const urgencyLevel: UrgencyLevel =
+      finalStage === "negotiation" ? (rand() < 0.7 ? "高" : "中") : finalStage === "proposal" ? (rand() < 0.5 ? "中" : "高") : rand() < 0.4 ? "低" : "未知";
+    const sentimentTone: SentimentTone =
+      objections.length === 0
+        ? (rand() < 0.75 ? "積極正向" : "中性觀望")
+        : objections.length === 1
+        ? (rand() < 0.55 ? "中性觀望" : "保留疑慮")
+        : rand() < 0.6
+        ? "保留疑慮"
+        : "消極抗拒";
+    const riskFlags: string[] = [];
+    if (open && !decisionMakerMet && ["proposal", "negotiation"].includes(finalStage)) riskFlags.push("決策者尚未參與");
+    if (open && budgetConfirmed === "未提及") riskFlags.push("預算未確認");
+    if (competitorMentioned.length) riskFlags.push("競品已在評估中");
+
     deals.push({
       id: `gen-${i}`,
       company,
@@ -149,14 +239,45 @@ export function generateDeals(now: Date): Deal[] {
         : NEEDS_AGENCY[Math.floor(rand() * NEEDS_AGENCY.length)],
       timeline: rand() < 0.5 ? "希望下季啟動" : "評估中，未定",
       objections: [...new Set(objections)],
-      decisionMakerMet: rand() < (finalStage === "won" ? 0.72 : 0.38),
+      decisionMakerMet,
       stage: finalStage,
       stageHistory: history,
       meetingIds: [],
       owner: OWNERS[Math.floor(rand() * OWNERS.length)],
       createdAt: createdAt.toISOString(),
       closedAt,
-      nextFollowUp: open ? new Date(end.getTime() + (1 + Math.floor(rand() * 10)) * DAY).toISOString() : undefined,
+      nextFollowUp,
+      dealName: `${company}｜${seg.plan}`,
+      dealType: rand() < 0.82 ? "新客開發" : "既有客戶增購",
+      leadSource: source,
+      probability,
+      forecastCategory:
+        finalStage === "won" ? "closed" : finalStage === "lost" ? "omitted" : finalStage === "negotiation" ? "commit" : finalStage === "proposal" ? "best_case" : "pipeline",
+      expectedCloseDate: open ? new Date(createdAt.getTime() + targetCycle * DAY).toISOString() : closedAt,
+      lastActivityAt: history.at(-1)?.date,
+      nextActivity: open ? (rand() < 0.5 ? "追蹤電話" : "提案會議") : undefined,
+      priority,
+      industry,
+      employeeRange: (["11–50 人", "51–100 人", "101–200 人"] as const)[Math.floor(rand() * 3)],
+      location: (["台北市", "新北市", "台中市", "高雄市"] as const)[Math.floor(rand() * 4)],
+      icpTier: seg.customerType === "品牌方" && seg.plan === "年約方案" ? "Tier 1" : budget >= 600_000 ? "Tier 2" : "Tier 3",
+      preferredChannel: (["Email", "LINE", "電話", "會議"] as const)[Math.floor(rand() * 4)],
+      products: [seg.plan],
+      painPoints,
+      decisionCriteria: rand() < 0.5 ? ["交付穩定性", "過往案例"] : ["價格", "啟動速度"],
+      tags: [seg.customerType, seg.plan, priority === "high" ? "高價值" : "一般案件"],
+      recordSource: "AI 會議抽取",
+      companySize,
+      annualRevenueRange,
+      currentToolsInUse,
+      contactDepartment,
+      contactRole,
+      budgetConfirmed,
+      decisionMakerName,
+      competitorMentioned,
+      urgencyLevel,
+      sentimentTone,
+      riskFlags,
     });
   }
   return deals;

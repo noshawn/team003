@@ -3,6 +3,18 @@
 
 export type CustomerType = "品牌方" | "行銷公司";
 export type PlanType = "年約方案" | "單次專案";
+export type ForecastCategory = "pipeline" | "best_case" | "commit" | "closed" | "omitted";
+export type DealPriority = "high" | "medium" | "low";
+export type DealHealth = "healthy" | "attention" | "risk";
+
+// ===== CRM 欄位擴充（見 crm-schema.md）：公司／窗口／商機／AI 洞察四大群組 =====
+export type CompanySizeRange = "1-10" | "11-50" | "51-200" | "201-500" | "500以上";
+export type AnnualRevenueRange = "1000萬以下" | "1000萬-1億" | "1億-5億" | "5億以上" | "未知";
+export type ContactDepartment = "業務銷售" | "行銷" | "IT資訊" | "財務" | "人資" | "營運" | "經營層" | "其他";
+export type ContactRole = "經濟買家" | "決策者" | "使用者" | "技術把關者" | "內部推薦人（Champion）" | "影響者";
+export type BudgetConfirmed = "已確認" | "估算中" | "未提及";
+export type UrgencyLevel = "高" | "中" | "低" | "未知";
+export type SentimentTone = "積極正向" | "中性觀望" | "保留疑慮" | "消極抗拒";
 
 export type Stage = "lead" | "meeting" | "proposal" | "negotiation" | "won" | "lost";
 
@@ -42,6 +54,60 @@ export interface Deal {
   closedAt?: string;
   nextFollowUp?: string;
   showcase?: boolean; // 手工撰寫的重點案件（有完整會議紀錄）
+
+  // CRM 進階欄位：參考成熟 CRM 的 Company / Contact / Deal / Activity 分層，
+  // 以 optional 保持既有本地資料相容；沒有值時由 UI 依案件資料推導。
+  dealName?: string;
+  dealType?: "新客開發" | "既有客戶增購";
+  leadSource?: "主動開發" | "客戶轉介" | "官網詢問" | "活動名單" | "合作夥伴";
+  probability?: number; // 0–100
+  forecastCategory?: ForecastCategory;
+  expectedCloseDate?: string;
+  nextStep?: string;
+  lastActivityAt?: string;
+  nextActivity?: string;
+  priority?: DealPriority;
+  health?: DealHealth;
+  industry?: string;
+  employeeRange?: string;
+  annualRevenue?: number;
+  website?: string;
+  location?: string;
+  icpTier?: "Tier 1" | "Tier 2" | "Tier 3";
+  contactEmail?: string;
+  contactPhone?: string;
+  preferredChannel?: "Email" | "LINE" | "電話" | "會議";
+  products?: string[];
+  painPoints?: string[];
+  successMetrics?: string[];
+  decisionCriteria?: string[];
+  competitors?: string[];
+  procurementProcess?: string;
+  tags?: string[];
+  recordSource?: "AI 會議抽取" | "手動建立" | "匯入" | "API";
+
+  // 公司資訊（Company）：對應 Salesforce Account / HubSpot Company
+  companySize?: CompanySizeRange; // 公司規模（人數區間），細於 employeeRange 的粗分類
+  currentToolsInUse?: string[]; // 現有使用工具／系統
+  annualRevenueRange?: AnnualRevenueRange; // 年營收區間
+
+  // 窗口資訊（Contact）：對應 Salesforce Contact / HubSpot Contact
+  contactDepartment?: ContactDepartment; // 所屬部門
+  contactRole?: ContactRole; // 窗口角色（對應 MEDDIC Economic Buyer / Champion）
+  additionalStakeholders?: string[]; // 其他關係人（姓名與角色）
+
+  // 商機資訊（Opportunity）：融入 BANT／MEDDIC 資格要素
+  proposedSolution?: string; // 提案方案（解法或產品組合的描述）
+  budgetConfirmed?: BudgetConfirmed; // 預算是否已確認（對應 BANT Budget）
+  decisionMakerName?: string; // 決策者描述文字，例：「已到場（李淑芬 創辦人）」
+  competitorMentioned?: string[]; // 提及競爭對手（對應 MEDDPICC Competition）
+
+  // AI 洞察（AI-derived Insights）：逐字稿分析衍生，非傳統 CRM 標準欄位
+  urgencyLevel?: UrgencyLevel; // 急迫程度
+  sentimentTone?: SentimentTone; // 會議氛圍／客戶態度
+  riskFlags?: string[]; // 風險警示，如「無決策者出席」「預算未確認」
+  keyQuotes?: string[]; // 關鍵語句摘錄
+  meetingSummary?: string; // AI 生成的會議濃縮摘要
 }
 
 export interface TranscriptSegment {
@@ -64,6 +130,38 @@ export interface MeetingExtraction {
   decisionMaker: string; // 例：「未到場（總經理）」
   nextActions: string[];
   followUpDate: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  industry?: string;
+  employeeRange?: string;
+  leadSource?: string;
+  dealType?: string;
+  probability?: number;
+  forecastCategory?: ForecastCategory;
+  expectedCloseDate?: string;
+  priority?: DealPriority;
+  painPoints?: string[];
+  successMetrics?: string[];
+  decisionCriteria?: string[];
+  competitors?: string[];
+  procurementProcess?: string;
+  preferredChannel?: string;
+
+  // CRM 欄位擴充：公司／窗口／商機／AI 洞察（見 crm-schema.md），全部 AI 可選抽取
+  companySize?: CompanySizeRange;
+  currentToolsInUse?: string[];
+  annualRevenueRange?: AnnualRevenueRange;
+  contactDepartment?: ContactDepartment;
+  contactRole?: ContactRole;
+  additionalStakeholders?: string[];
+  proposedSolution?: string;
+  budgetConfirmed?: BudgetConfirmed;
+  competitorMentioned?: string[];
+  urgencyLevel?: UrgencyLevel;
+  sentimentTone?: SentimentTone;
+  riskFlags?: string[];
+  keyQuotes?: string[];
+  meetingSummary?: string;
 }
 
 export interface NBAAction {
@@ -92,6 +190,22 @@ export interface Meeting {
   nba?: NBAResult;
   source: "demo" | "recorded" | "uploaded" | "pasted";
   consent?: boolean; // 錄音同意（C 組：產品內建同意機制)
+}
+
+// ===== 知識庫（分類卡片式知識庫，見 kb-design.md）=====
+export type KnowledgeCategory = "產業知識" | "競品比較" | "客戶異議與回應" | "成功案例話術" | "產品與方案" | "待確認";
+export type ConfidenceLevel = "高" | "中" | "低";
+
+export interface KnowledgeCard {
+  id: string;
+  title: string;
+  category: KnowledgeCategory;
+  summary: string; // 2–3 句摘要，卡片正面可讀完
+  detail: string; // 展開後的完整內容／建議話術全文
+  tags: string[];
+  sourceMeetingIds: string[]; // 溯源：可能彙整自多場會議
+  confidence: ConfidenceLevel; // AI 對此知識彙整正確性的自評
+  updatedAt: string; // ISO，最近一次被新會議內容補充／修正的時間
 }
 
 export type ViewRole = "rep" | "manager";

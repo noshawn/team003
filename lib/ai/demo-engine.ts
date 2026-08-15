@@ -42,6 +42,36 @@ export function heuristicExtract(raw: string): MeetingExtraction {
   if (dmAbsent) nextActions.push("邀請決策者參與下次會議");
   if (!nextActions.length) nextActions.push("安排下一次會議");
 
+  const probability = ({ lead: 10, meeting: 25, proposal: 55, negotiation: 80, won: 100, lost: 0 } as const)[stage];
+  const forecastCategory = stage === "negotiation" ? "commit" : stage === "proposal" ? "best_case" : "pipeline";
+
+  // ---- CRM 欄位擴充：規則式抽取（無 API Key 時的離線備援，仍需涵蓋新欄位）----
+  const painPointMatches = [...text.matchAll(/(?:最痛|痛點|問題是|困難是|不夠|量能不足|產能不足)[^，。]{0,20}/g)].map((m) => m[0]);
+  const painPoints = [...new Set(painPointMatches)].slice(0, 3);
+
+  const competitorMentioned: string[] = [];
+  if (/既有供應商|工作室|比價|另外.{0,4}家/.test(text)) competitorMentioned.push("既有供應商／比價對象");
+
+  const contactDepartment = /行銷|品牌/.test(text) ? "行銷" : /業務|銷售/.test(text) ? "業務銷售" : /IT|資訊系統/.test(text) ? "IT資訊" : /財務|預算核准/.test(text) ? "財務" : /總經理|創辦人|執行長/.test(text) ? "經營層" : "";
+  const contactRole = /總經理|創辦人|拍板/.test(text) ? "決策者" : /總監/.test(text) ? "內部推薦人（Champion）" : /經理|負責人/.test(text) ? "使用者" : "";
+
+  const budgetConfirmed = /已確認|沒有問題|可以.{0,3}簽/.test(text) ? "已確認" : /核准|估算|大概|區間/.test(text) ? "估算中" : "未提及";
+
+  const negativeCue = /抗拒|不考慮|沒興趣|太貴.{0,4}(不|沒)/.test(text);
+  const cautiousCue = /疑慮|猶豫|再考慮|比較貴|要.{0,3}核准/.test(text);
+  const sentimentTone = negativeCue ? "消極抗拒" : cautiousCue || objections.length ? "保留疑慮" : /認同|喜歡|沒問題|往簽約走/.test(text) ? "積極正向" : "中性觀望";
+
+  const urgencyLevel = /來不及|太趕|急|馬上|盡快/.test(text) ? "高" : /下季|明年|之後再/.test(text) ? "低" : stage === "negotiation" || stage === "proposal" ? "中" : "未知";
+
+  const riskFlags: string[] = [];
+  if (dmAbsent) riskFlags.push("無決策者出席");
+  if (budgetConfirmed === "未提及") riskFlags.push("預算未確認");
+  if (competitorMentioned.length) riskFlags.push("競品已在評估中");
+
+  const keyQuotes: string[] = [];
+  const quoteMatch = text.match(/[「"]([^「」"]{6,40})[」"]/);
+  if (quoteMatch) keyQuotes.push(quoteMatch[1]);
+
   return {
     company: company || "（未識別，請補充）",
     contact: contact || "（未識別）",
@@ -56,6 +86,26 @@ export function heuristicExtract(raw: string): MeetingExtraction {
     decisionMaker: dmAbsent ? "未到場（需邀請）" : "已到場或未提及",
     nextActions,
     followUpDate: followUp,
+    probability,
+    forecastCategory,
+    priority: /(?:預算|報價|金額)[^。]{0,12}(?:100|120|150|200)\s*萬/.test(text) ? "high" : "medium",
+    painPoints: painPoints.length ? painPoints : text.match(/(?:最痛|痛點|問題是|困難是)([^，。]{3,28})/)?.[1]
+      ? [text.match(/(?:最痛|痛點|問題是|困難是)([^，。]{3,28})/)![1]]
+      : [],
+    successMetrics: [],
+    decisionCriteria: /交期|穩定/.test(text) ? ["交付穩定性"] : /價格|預算/.test(text) ? ["價格"] : [],
+    competitors: /既有供應商|工作室|比價/.test(text) ? ["既有供應商／比價對象"] : [],
+    procurementProcess: dmAbsent ? "需由決策者核准" : "未提及",
+    preferredChannel: "會議",
+    competitorMentioned,
+    contactDepartment: contactDepartment as MeetingExtraction["contactDepartment"],
+    contactRole: contactRole as MeetingExtraction["contactRole"],
+    budgetConfirmed: budgetConfirmed as MeetingExtraction["budgetConfirmed"],
+    sentimentTone: sentimentTone as MeetingExtraction["sentimentTone"],
+    urgencyLevel: urgencyLevel as MeetingExtraction["urgencyLevel"],
+    riskFlags,
+    keyQuotes,
+    meetingSummary: `${company || "客戶"}目前處於「${stageZh(stage)}」階段，需求為${text.match(/(?:想做|需要|需求是|在準備|想找)([^，。]{4,24})/)?.[1] ?? "尚待釐清"}，${dmAbsent ? "決策者尚未參與，需盡快安排" : "已與關鍵人接觸"}。`,
   };
 }
 
