@@ -50,7 +50,11 @@ npm run dev
 
 ```
 OPENAI_API_KEY=your-key-here
+OPENAI_MODEL=gpt-4o-mini
 ```
+
+目前本機測試版的 Whisper 轉寫、GPT 結構化抽取、Next Best Action 潤飾、知識庫問答都走 OpenAI API；
+AWS Bedrock 知識庫 provider 已暫時切成 OpenAI，方便用同一把 key 測完整 pipeline。
 
 ## 專案結構
 

@@ -9,6 +9,9 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@anthropic-ai/bedrock-sdk": "^0.10.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.700.0",
+    "@sales-next/knowledge-base": "file:../team003",
     "lucide-react": "^0.539.0",
     "next": "^15.5.23",
     "react": "19.1.1",

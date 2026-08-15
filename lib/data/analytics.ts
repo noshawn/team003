@@ -56,12 +56,15 @@ export interface SegmentStat {
 }
 
 export function segmentStats(deals: Deal[]): SegmentStat[] {
-  const segs: { customerType: CustomerType; plan: PlanType }[] = [
-    { customerType: "品牌方", plan: "年約方案" },
-    { customerType: "品牌方", plan: "單次專案" },
-    { customerType: "行銷公司", plan: "年約方案" },
-    { customerType: "行銷公司", plan: "單次專案" },
-  ];
+  const seen = new Set<string>();
+  const segs = deals
+    .map((d) => ({ customerType: d.customerType, plan: d.plan }))
+    .filter((s) => {
+      const key = `${s.customerType}::${s.plan}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   return segs
     .map((s) => {
       const pool = deals.filter((d) => d.customerType === s.customerType && d.plan === s.plan);

@@ -18,6 +18,8 @@ export default function DealsPage() {
   const [planFilter, setPlanFilter] = useState<PlanType | "all">("all");
   const [healthFilter, setHealthFilter] = useState<DealHealth | "all">("all");
   const [query, setQuery] = useState("");
+  const typeOptions = useMemo(() => ["all", ...Array.from(new Set(deals.map((d) => d.customerType)))] as const, [deals]);
+  const planOptions = useMemo(() => ["all", ...Array.from(new Set(deals.map((d) => d.plan)))] as const, [deals]);
 
   const matched = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -30,7 +32,25 @@ export default function DealsPage() {
       .filter((d) => typeFilter === "all" || d.customerType === typeFilter)
       .filter((d) => planFilter === "all" || d.plan === planFilter)
       .filter((d) => healthFilter === "all" || dealHealth(d).value === healthFilter)
-      .filter((d) => !normalized || [d.company, d.contact, d.role, d.need, d.owner, ...(d.tags ?? [])].join(" ").toLowerCase().includes(normalized))
+      .filter(
+        (d) =>
+          !normalized ||
+          [
+            d.company,
+            d.contact,
+            d.role,
+            d.need,
+            d.owner,
+            d.industry,
+            d.contactDepartment,
+            d.contactRole,
+            ...(d.additionalStakeholders ?? []),
+            ...(d.tags ?? []),
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(normalized)
+      )
       .sort((a, b) => (b.showcase ? 1 : 0) - (a.showcase ? 1 : 0) || +new Date(b.createdAt) - +new Date(a.createdAt));
   }, [deals, stageFilter, typeFilter, planFilter, healthFilter, query]);
 
@@ -80,8 +100,18 @@ export default function DealsPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <SlidersHorizontal size={14} className="text-muted" />
-            <Select value={typeFilter} onChange={(v) => setTypeFilter(v as CustomerType | "all")} options={["全部類型", "品牌方", "行銷公司"]} values={["all", "品牌方", "行銷公司"]} />
-            <Select value={planFilter} onChange={(v) => setPlanFilter(v as PlanType | "all")} options={["全部方案", "年約方案", "單次專案"]} values={["all", "年約方案", "單次專案"]} />
+            <Select
+              value={typeFilter}
+              onChange={(v) => setTypeFilter(v as CustomerType | "all")}
+              options={typeOptions.map((v) => (v === "all" ? "全部類型" : v))}
+              values={[...typeOptions]}
+            />
+            <Select
+              value={planFilter}
+              onChange={(v) => setPlanFilter(v as PlanType | "all")}
+              options={planOptions.map((v) => (v === "all" ? "全部方案" : v))}
+              values={[...planOptions]}
+            />
             <Select value={healthFilter} onChange={(v) => setHealthFilter(v as DealHealth | "all")} options={["全部健康度", "進展正常", "需要關注", "高風險"]} values={["all", "healthy", "attention", "risk"]} />
           </div>
         </div>

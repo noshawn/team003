@@ -18,15 +18,17 @@ export default function FunnelPage() {
 
   const all = funnel(deals);
   const bn = bottleneck(all);
+  const planOptions = Array.from(new Set(deals.map((d) => d.plan))) as PlanType[];
+  const typeOptions = Array.from(new Set(deals.map((d) => d.customerType))) as CustomerType[];
 
   const groups =
     dim === "plan"
-      ? (["年約方案", "單次專案"] as PlanType[]).map((p) => ({
+      ? planOptions.map((p) => ({
           label: p,
           rows: funnel(deals.filter((d) => d.plan === p)),
         }))
       : dim === "type"
-        ? (["品牌方", "行銷公司"] as CustomerType[]).map((t) => ({
+        ? typeOptions.map((t) => ({
             label: t,
             rows: funnel(deals.filter((d) => d.customerType === t)),
           }))

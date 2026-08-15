@@ -1,8 +1,8 @@
 // Sales Next 核心資料模型
 // B 組交付的 Data Schema：Transcript → Structured CRM 的欄位定義即 MeetingExtraction
 
-export type CustomerType = "品牌方" | "行銷公司";
-export type PlanType = "年約方案" | "單次專案";
+export type CustomerType = "品牌方" | "行銷公司" | "企業客戶";
+export type PlanType = "年約方案" | "單次專案" | "Pilot 試行" | "企業方案" | "標準方案";
 export type ForecastCategory = "pipeline" | "best_case" | "commit" | "closed" | "omitted";
 export type DealPriority = "high" | "medium" | "low";
 export type DealHealth = "healthy" | "attention" | "risk";
@@ -190,28 +190,17 @@ export interface Meeting {
   nba?: NBAResult;
   source: "demo" | "recorded" | "uploaded" | "pasted";
   consent?: boolean; // 錄音同意（C 組：產品內建同意機制)
+  pipeline?: PipelineStepSnapshot[];
 }
 
-// ===== 知識庫（分類卡片式知識庫，見 kb-design.md）=====
-export type KnowledgeCategory = "產業知識" | "競品比較" | "客戶異議與回應" | "成功案例話術" | "產品與方案" | "待確認";
-export type ConfidenceLevel = "高" | "中" | "低";
-
-export interface KnowledgeCard {
-  id: string;
-  title: string;
-  category: KnowledgeCategory;
-  summary: string; // 2–3 句摘要，卡片正面可讀完
-  detail: string; // 展開後的完整內容／建議話術全文
-  tags: string[];
-  sourceMeetingIds: string[]; // 溯源：可能彙整自多場會議
-  confidence: ConfidenceLevel; // AI 對此知識彙整正確性的自評
-  updatedAt: string; // ISO，最近一次被新會議內容補充／修正的時間
+export interface PipelineStepSnapshot {
+  key: string;
+  label: string;
+  detail: string;
+  status: "done" | "current" | "pending";
 }
+
+// 知識庫改用 @sales-next/knowledge-base 模組（資料夾＋標籤雙獨立分類），
+// 舊的 KnowledgeCard 型別已移除。KB 型別請直接從該模組 import。
 
 export type ViewRole = "rep" | "manager";
-
-export interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-  sources?: { meetingId: string; title: string; quote: string }[];
-}

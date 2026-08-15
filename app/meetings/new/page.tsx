@@ -29,9 +29,27 @@ import { aiExtract, aiNba, aiTranscribe } from "@/lib/ai/client";
 import { Deal, Meeting, MeetingExtraction, NBAResult, TranscriptSegment } from "@/lib/types";
 import { Card, Chip, StageBadge } from "@/components/ui";
 import { dealForecast, dealProbability } from "@/lib/crm";
+import {
+  PIPELINE_STEPS,
+  PipelinePhase,
+  extractionSummary,
+  normalizeExtraction,
+  parseBudgetAmount,
+  parseTranscriptSegments,
+  pipelineSnapshots,
+  resolveFollowUpIso,
+  tryParsePipelineInput,
+} from "@/lib/pipeline";
+import { STAGE_LABEL } from "@/lib/types";
 
 type Mode = "pick" | "record" | "paste" | "processing" | "done";
-type Phase = "transcribing" | "extracting" | "crm" | "nba" | "done";
+type Phase = PipelinePhase;
+type MeetingEnvelope = {
+  meetingId: string;
+  meetingDate: string;
+  company: string;
+  contactName: string;
+};
 
 const FIELD_LABELS: [keyof MeetingExtraction, string][] = [
   ["company", "客戶名稱"],
@@ -44,6 +62,8 @@ const FIELD_LABELS: [keyof MeetingExtraction, string][] = [
   ["stage", "銷售階段"],
   ["timeline", "時程"],
   ["decisionMaker", "決策者"],
+  ["contactDepartment", "窗口部門"],
+  ["contactRole", "窗口角色"],
   ["painPoints", "痛點"],
   ["competitorMentioned", "提及競品"],
   ["decisionCriteria", "決策標準"],
@@ -52,12 +72,41 @@ const FIELD_LABELS: [keyof MeetingExtraction, string][] = [
   ["riskFlags", "風險警示"],
 ];
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function todayInputValue(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+}
+
+function generateMeetingId(now = new Date()): string {
+  const date = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
+  const time = `${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+  return `MTG-${date}-${time}`;
+}
+
+function dateInputToDate(value: string): Date {
+  return new Date(`${value}T12:00:00`);
+}
+
+function cleanFallback(value?: string): string {
+  const text = value?.trim() ?? "";
+  if (!text || /待補|未識別|未知/.test(text)) return "";
+  return text;
+}
+
 export default function NewMeetingPage() {
   const router = useRouter();
   const { deals, addDeal, addMeeting, aiLive } = useSales();
 
+  const [draftMeetingId] = useState(() => generateMeetingId());
+  const [meetingDate, setMeetingDate] = useState(() => todayInputValue());
+  const [companyInput, setCompanyInput] = useState("");
+  const [contactNameInput, setContactNameInput] = useState("");
   const [mode, setMode] = useState<Mode>("pick");
-  const [phase, setPhase] = useState<Phase>("transcribing");
+  const [phase, setPhase] = useState<Phase>("input");
   const [lines, setLines] = useState<TranscriptSegment[]>([]);
   const [visibleFields, setVisibleFields] = useState(0);
   const [extraction, setExtraction] = useState<MeetingExtraction | null>(null);
@@ -78,10 +127,24 @@ export default function NewMeetingPage() {
   }, [lines]);
 
   // ===== 共用 pipeline：逐字稿 → 抽取 → CRM → NBA =====
-  async function runPipeline(segments: TranscriptSegment[], opts: { title: string; source: Meeting["source"]; preferCanned?: boolean }) {
+  async function runPipeline(
+    segments: TranscriptSegment[],
+    opts: {
+      title: string;
+      source: Meeting["source"];
+      envelope: MeetingEnvelope;
+      preferCanned?: boolean;
+      presetExtraction?: MeetingExtraction;
+    }
+  ) {
     setMode("processing");
-    setPhase("transcribing");
+    setPhase("input");
     setLines([]);
+    setVisibleFields(0);
+    setExtraction(null);
+    setNba(null);
+    await new Promise((r) => setTimeout(r, 320));
+    setPhase("transcribing");
 
     // 逐句浮現（demo 節奏；真轉寫結果也用同樣的呈現）
     const stepMs = Math.min(420, Math.max(120, 9000 / segments.length));
@@ -90,22 +153,36 @@ export default function NewMeetingPage() {
       setLines(segments.slice(0, i + 1));
     }
 
+    setPhase("diarization");
+    await new Promise((r) => setTimeout(r, 520));
+
     // AI 抽取
     setPhase("extracting");
     const fullText = segments.map((s) => `${s.speaker}：${s.text}`).join("\n");
     let ext: MeetingExtraction;
     let live = false;
-    if (opts.preferCanned && !aiLive) {
-      ext = { ...DEMO_MEETING_EXTRACTION };
+    if (opts.presetExtraction) {
+      ext = normalizeExtraction(opts.presetExtraction, fullText);
+    } else if (opts.preferCanned && !aiLive) {
+      ext = normalizeExtraction({ ...DEMO_MEETING_EXTRACTION }, fullText);
     } else {
       const r = await aiExtract(fullText);
       live = r.live;
       // 示範會議如果真 AI 抽得不完整，用手工版補洞（雙保險）
       ext = opts.preferCanned
-        ? { ...DEMO_MEETING_EXTRACTION, ...Object.fromEntries(Object.entries(r.extraction).filter(([, v]) => v && (!Array.isArray(v) || v.length))) as Partial<MeetingExtraction> }
+        ? normalizeExtraction({ ...DEMO_MEETING_EXTRACTION, ...Object.fromEntries(Object.entries(r.extraction).filter(([, v]) => v && (!Array.isArray(v) || v.length))) as Partial<MeetingExtraction> }, fullText)
         : r.extraction;
     }
     setUsedLive(live);
+    setPhase("validating");
+    ext = normalizeExtraction(
+      {
+        ...ext,
+        company: opts.envelope.company,
+        contact: opts.envelope.contactName,
+      },
+      fullText
+    );
     setExtraction(ext);
     for (let i = 0; i <= FIELD_LABELS.length; i++) {
       await new Promise((r) => setTimeout(r, 170));
@@ -116,16 +193,20 @@ export default function NewMeetingPage() {
     setPhase("crm");
     await new Promise((r) => setTimeout(r, 900));
     const now = new Date();
-    const mId = `m-${now.getTime()}`;
-    const dId = `d-${now.getTime()}`;
-    const budgetNum = parseBudget(ext.budget);
+    const meetingDateObj = dateInputToDate(opts.envelope.meetingDate);
+    const meetingDateIso = meetingDateObj.toISOString();
+    const mId = opts.envelope.meetingId;
+    const dId = `deal-${mId}`;
+    const budgetNum = parseBudgetAmount(ext.budget);
+    const company = opts.envelope.company;
+    const nextFollowUp = resolveFollowUpIso(ext.followUpDate, meetingDateObj) ?? new Date(meetingDateObj.getTime() + 3 * 86400000).toISOString();
     const deal: Deal = {
       id: dId,
-      company: ext.company || DEMO_DEAL_BASE.company,
+      company,
       contact: ext.contact,
       role: ext.role,
-      customerType: (ext.customerType || "品牌方") as Deal["customerType"],
-      plan: (ext.plan || "單次專案") as Deal["plan"],
+      customerType: (ext.customerType || "企業客戶") as Deal["customerType"],
+      plan: (ext.plan || "企業方案") as Deal["plan"],
       budget: budgetNum,
       need: ext.need,
       timeline: ext.timeline,
@@ -133,14 +214,14 @@ export default function NewMeetingPage() {
       decisionMakerMet: !ext.decisionMaker.includes("未"),
       stage: ext.stage === "lead" ? "lead" : ext.stage,
       stageHistory: [
-        { stage: "lead", date: now.toISOString() },
-        ...(ext.stage !== "lead" ? [{ stage: ext.stage, date: now.toISOString() }] : []),
+        { stage: "lead", date: meetingDateIso },
+        ...(ext.stage !== "lead" ? [{ stage: ext.stage, date: meetingDateIso }] : []),
       ],
       meetingIds: [mId],
       owner: "張予安",
       createdAt: now.toISOString(),
-      nextFollowUp: new Date(now.getTime() + 3 * 86400000).toISOString(),
-      dealName: `${ext.company || DEMO_DEAL_BASE.company}｜${ext.plan || "單次專案"}`,
+      nextFollowUp,
+      dealName: `${company}｜${ext.plan || "企業方案"}｜${STAGE_LABEL[ext.stage]}`,
       dealType: ext.dealType === "既有客戶增購" ? "既有客戶增購" : "新客開發",
       leadSource: ["主動開發", "客戶轉介", "官網詢問", "活動名單", "合作夥伴"].includes(ext.leadSource ?? "")
         ? (ext.leadSource as Deal["leadSource"])
@@ -149,7 +230,7 @@ export default function NewMeetingPage() {
       forecastCategory: ext.forecastCategory,
       expectedCloseDate: ext.expectedCloseDate,
       nextStep: ext.nextActions[0],
-      lastActivityAt: now.toISOString(),
+      lastActivityAt: meetingDateIso,
       nextActivity: "追蹤會議",
       priority: ext.priority ?? (budgetNum >= 1_000_000 ? "high" : budgetNum >= 500_000 ? "medium" : "low"),
       industry: ext.industry,
@@ -159,13 +240,13 @@ export default function NewMeetingPage() {
       preferredChannel: ["Email", "LINE", "電話", "會議"].includes(ext.preferredChannel ?? "")
         ? (ext.preferredChannel as Deal["preferredChannel"])
         : "會議",
-      products: [ext.plan || "單次專案"],
+      products: [ext.plan || "企業方案"],
       painPoints: ext.painPoints,
       successMetrics: ext.successMetrics,
       decisionCriteria: ext.decisionCriteria,
       competitors: ext.competitors,
       procurementProcess: ext.procurementProcess,
-      tags: [ext.customerType || "品牌方", ext.plan || "單次專案"],
+      tags: [ext.customerType || "企業客戶", ext.plan || "企業方案", "桃園新竹 Pipeline"],
       recordSource: "AI 會議抽取",
       companySize: ext.companySize,
       annualRevenueRange: ext.annualRevenueRange,
@@ -187,53 +268,56 @@ export default function NewMeetingPage() {
     deal.forecastCategory ??= dealForecast(deal);
 
     // NBA
-    setPhase("nba");
+    setPhase("analysis");
     const nbaResult = await aiNba(ext, deals, opts.title);
     setNba(nbaResult);
 
+    setPhase("knowledge");
+    const meetingTitle =
+      opts.title.includes("貼上逐字稿") || opts.title.includes("Pipeline 匯入")
+        ? `${company}｜${STAGE_LABEL[ext.stage]}會議`
+        : opts.title;
     const meeting: Meeting = {
       id: mId,
       dealId: dId,
-      title: opts.title,
-      date: now.toISOString(),
+      title: meetingTitle,
+      date: meetingDateIso,
       durationMin: opts.preferCanned ? DEMO_MEETING_META.durationMin : Math.max(1, Math.round(segments.length / 3)),
       attendees: opts.preferCanned ? DEMO_MEETING_META.attendees : ["我方業務", "客戶"],
       transcript: segments,
-      summary: ext.nextActions.length ? [`需求：${ext.need}`, `預算：${ext.budget}`, `下一步：${ext.nextActions.join("；")}`] : [`需求：${ext.need}`],
+      summary: extractionSummary(ext),
       extraction: ext,
       nba: nbaResult,
       source: opts.source,
       consent: true,
+      pipeline: pipelineSnapshots("done"),
     };
     addDeal(deal);
     addMeeting(meeting);
+    await new Promise((r) => setTimeout(r, 360));
     setMeetingId(mId);
     setDealId(dId);
     setPhase("done");
     setMode("done");
   }
 
-  function parseBudget(s: string): number {
-    const m = s.replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
-    if (!m) return 500_000;
-    const n = parseFloat(m[1]);
-    if (/萬/.test(s)) return Math.round(n * 10_000);
-    return n > 10_000 ? Math.round(n) : Math.round(n * 10_000);
-  }
-
   // ===== 各輸入模式 =====
   const startDemo = () => {
+    const envelope = buildEnvelope({ extraction: DEMO_MEETING_EXTRACTION });
+    if (!envelope) return;
     const segs: TranscriptSegment[] = [];
     let t = 0;
     for (const [speaker, text] of DEMO_MEETING_LINES) {
       segs.push({ t, speaker, text });
       t += 8 + Math.round(text.length / 3);
     }
-    runPipeline(segs, { title: DEMO_MEETING_META.title, source: "demo", preferCanned: true });
+    runPipeline(segs, { title: DEMO_MEETING_META.title, source: "demo", envelope, preferCanned: true });
   };
 
   const startRecord = async () => {
     setError("");
+    const envelope = buildEnvelope();
+    if (!envelope) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
@@ -253,7 +337,7 @@ export default function NewMeetingPage() {
         const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : "webm";
         const blob = new Blob(chunksRef.current, { type: mime });
         const file = new File([blob], `recording.${ext}`, { type: mime });
-        await handleAudio(file);
+        await handleAudio(file, envelope);
       };
       setMode("record");
     } catch {
@@ -263,7 +347,9 @@ export default function NewMeetingPage() {
 
   const stopRecord = () => mediaRef.current?.stop();
 
-  const handleAudio = async (file: File) => {
+  const handleAudio = async (file: File, providedEnvelope?: MeetingEnvelope) => {
+    const envelope = providedEnvelope ?? buildEnvelope();
+    if (!envelope) return;
     setMode("processing");
     setPhase("transcribing");
     setLines([]);
@@ -277,20 +363,52 @@ export default function NewMeetingPage() {
       );
       return;
     }
-    await runPipeline(r.segments, { title: `錄音會議｜${new Date().toLocaleDateString("zh-TW")}`, source: file.name.startsWith("recording.") ? "recorded" : "uploaded" });
+    await runPipeline(r.segments, {
+      title: `${envelope.company}｜錄音會議`,
+      source: file.name.startsWith("recording.") ? "recorded" : "uploaded",
+      envelope,
+    });
   };
 
   const startPaste = () => {
     if (!pasteText.trim()) return;
-    const segs: TranscriptSegment[] = pasteText
-      .split(/\n+/)
-      .filter((l) => l.trim())
-      .map((l, i) => {
-        const m = l.match(/^([^：:]{1,12})[：:]\s*(.+)$/);
-        return m ? { t: i * 15, speaker: m[1], text: m[2] } : { t: i * 15, speaker: "對話", text: l.trim() };
+    const imported = tryParsePipelineInput(pasteText);
+    if (imported) {
+      const envelope = buildEnvelope({ extraction: imported.extraction });
+      if (!envelope) return;
+      runPipeline(imported.segments, {
+        title: imported.title,
+        source: "pasted",
+        envelope,
+        presetExtraction: imported.extraction,
       });
-    runPipeline(segs, { title: `貼上逐字稿｜${new Date().toLocaleDateString("zh-TW")}`, source: "pasted" });
+      return;
+    }
+    const envelope = buildEnvelope();
+    if (!envelope) return;
+    const segs = parseTranscriptSegments(pasteText);
+    runPipeline(segs, { title: `${envelope.company}｜貼上逐字稿`, source: "pasted", envelope });
   };
+
+  function buildEnvelope(fallback?: { extraction?: MeetingExtraction }): MeetingEnvelope | null {
+    const fallbackCompany = cleanFallback(fallback?.extraction?.company);
+    const fallbackContact = cleanFallback(fallback?.extraction?.contact);
+    const company = companyInput.trim() || fallbackCompany;
+    const contactName = contactNameInput.trim() || fallbackContact;
+
+    if (!meetingDate || !company || !contactName) {
+      setError("請先填會議日期、公司名稱和聯絡窗口，再開始分析。");
+      return null;
+    }
+
+    setError("");
+    return {
+      meetingId: draftMeetingId,
+      meetingDate,
+      company,
+      contactName,
+    };
+  }
 
   // ===== UI =====
   if (mode === "pick" || mode === "record" || mode === "paste") {
@@ -299,6 +417,50 @@ export default function NewMeetingPage() {
         <h1 className="text-xl font-black">開始新會議</h1>
         <p className="mt-1 text-sm text-muted">選一種方式，開完會 AI 直接告訴你下一步。</p>
 
+        <div className="mt-4 rounded-xl border border-line bg-surface p-4">
+          <div className="mb-3 text-sm font-bold">會議基本資料</div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+              meeting_id
+              <input
+                value={draftMeetingId}
+                readOnly
+                className="rounded-lg border border-line bg-bg px-3 py-2 text-sm font-bold text-muted outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+              meeting_date
+              <input
+                type="date"
+                value={meetingDate}
+                onChange={(e) => setMeetingDate(e.target.value)}
+                className="rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-primary focus:bg-white"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+              company
+              <input
+                value={companyInput}
+                onChange={(e) => setCompanyInput(e.target.value)}
+                placeholder="沐日食品"
+                className="rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-primary focus:bg-white"
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+              contact_name
+              <input
+                value={contactNameInput}
+                onChange={(e) => setContactNameInput(e.target.value)}
+                placeholder="張怡君"
+                className="rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-primary focus:bg-white"
+              />
+            </label>
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            ID 由系統自動產生；存檔時會用這三個欄位覆蓋 AI 抽取結果，避免客戶名稱或窗口被模型猜錯。
+          </p>
+        </div>
+
         {/* 錄音同意（個資法：告知義務內建於產品） */}
         <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-line bg-primary-soft/50 px-4 py-3 text-xs leading-relaxed text-ink-2">
           <ShieldCheck size={16} className="mt-0.5 shrink-0 text-primary" />
@@ -306,6 +468,19 @@ export default function NewMeetingPage() {
             <b>錄音前請完成告知：</b>「為了會後整理與服務品質，這場會議將會錄音，會議資料僅供貴我雙方專案使用。」
             繼續操作即代表已取得與會者同意。資料如何被處理，見「設定 → 資料與隱私」。
           </span>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-line bg-surface px-4 py-3">
+          <div className="mb-2 text-xs font-bold text-ink-2">桃園新竹 Pipeline 順序</div>
+          <div className="grid gap-2 sm:grid-cols-4">
+            {PIPELINE_STEPS.map((step, index) => (
+              <div key={step.key} className="rounded-lg bg-bg px-3 py-2">
+                <div className="num text-[10px] font-bold text-primary">{String(index + 1).padStart(2, "0")}</div>
+                <div className="mt-0.5 text-xs font-bold">{step.label}</div>
+                <div className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-muted">{step.detail}</div>
+              </div>
+            ))}
+          </div>
         </div>
 
         {error && (
@@ -383,7 +558,7 @@ export default function NewMeetingPage() {
             <textarea
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
-              placeholder={"每行一句，格式：\n張經理：我們的預算大概 120 萬…"}
+              placeholder={"每行一句，格式：\n張經理：我們的預算大概 120 萬…\n\n也可直接貼桃園新竹 CRM JSON"}
               className="h-20 w-full resize-none rounded-lg border border-line bg-bg p-2.5 text-xs outline-none focus:border-primary"
             />
             <button
@@ -400,12 +575,10 @@ export default function NewMeetingPage() {
   }
 
   // ===== 處理中／完成 畫面 =====
-  const phases: { key: Phase; label: string }[] = [
-    { key: "transcribing", label: "產生逐字稿" },
-    { key: "extracting", label: "AI 抽取關鍵資訊" },
-    { key: "crm", label: "自動建立 CRM 案件" },
-    { key: "nba", label: "產生下一步建議" },
-  ];
+  const phases: { key: Phase; label: string }[] = PIPELINE_STEPS.map((step) => ({
+    key: step.key as Phase,
+    label: step.label,
+  }));
   const phaseIdx = phases.findIndex((p) => p.key === phase);
 
   return (
@@ -524,25 +697,38 @@ export default function NewMeetingPage() {
               </div>
             )}
             {phase === "done" && (
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Link
-                  href={`/deals/${dealId}`}
-                  className="rounded-full bg-primary px-4 py-2 text-xs font-bold text-white transition hover:brightness-110"
-                >
-                  查看 CRM 案件
-                </Link>
-                <Link
-                  href={`/meetings/${meetingId}`}
-                  className="rounded-full border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-2 transition hover:border-primary/40"
-                >
-                  查看會議紀錄
-                </Link>
-                <button
-                  onClick={() => router.push("/")}
-                  className="rounded-full border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-2 transition hover:border-primary/40"
-                >
-                  回總覽
-                </button>
+              <div className="mt-4">
+                <div className="mb-3 rounded-xl border border-good/20 bg-good-soft px-3.5 py-3 text-xs leading-relaxed text-good">
+                  <b>已存檔。</b>會議 ID：<span className="num font-bold">{meetingId}</span>
+                  <br />
+                  已寫入「會議紀錄」、建立「CRM 案件」，並同步到知識庫；瀏覽器重新整理後也會保留在本機工作區。
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Link
+                    href={`/deals/${dealId}`}
+                    className="rounded-full bg-primary px-4 py-2 text-xs font-bold text-white transition hover:brightness-110"
+                  >
+                    查看 CRM 案件
+                  </Link>
+                  <Link
+                    href={`/meetings/${meetingId}`}
+                    className="rounded-full border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-2 transition hover:border-primary/40"
+                  >
+                    查看會議紀錄
+                  </Link>
+                  <Link
+                    href="/meetings"
+                    className="rounded-full border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-2 transition hover:border-primary/40"
+                  >
+                    全部會議
+                  </Link>
+                  <button
+                    onClick={() => router.push("/")}
+                    className="rounded-full border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-2 transition hover:border-primary/40"
+                  >
+                    回總覽
+                  </button>
+                </div>
               </div>
             )}
           </Card>

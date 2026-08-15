@@ -60,6 +60,7 @@ export default function MeetingsPage() {
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {m.extraction?.customerType && <Chip tone="blue">{m.extraction.customerType}</Chip>}
                   {m.extraction?.plan && <Chip tone="purple">{m.extraction.plan}</Chip>}
+                  {m.extraction?.contactDepartment && <Chip>{m.extraction.contactDepartment}</Chip>}
                   {m.nba && <Chip tone="warn">{m.nba.actions.length} 項建議行動</Chip>}
                 </div>
               </Card>

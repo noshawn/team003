@@ -7,7 +7,16 @@ import { Card, SectionTitle } from "@/components/ui";
 
 export default function SettingsPage() {
   const { aiLive, resetDemo, deals, meetings } = useSales();
+  const [resetting, setResetting] = useState(false);
   const [resetDone, setResetDone] = useState(false);
+
+  async function runReset() {
+    setResetting(true);
+    await resetDemo();
+    setResetting(false);
+    setResetDone(true);
+    setTimeout(() => setResetDone(false), 2500);
+  }
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4">
@@ -28,14 +37,14 @@ export default function SettingsPage() {
             <b>{aiLive ? "OpenAI 已連線" : "Demo 模式（內建引擎）"}</b>
             <div className="mt-0.5 text-xs text-muted">
               {aiLive
-                ? "語音轉寫（Whisper）與分析（GPT）即時運作中"
+                ? "語音轉寫（Whisper）、CRM 抽取、NBA 與知識庫問答都走 OpenAI GPT"
                 : "所有功能可用；部署時設定 OPENAI_API_KEY 環境變數即可升級為真 AI"}
             </div>
           </div>
         </div>
         <p className="mt-3 text-xs leading-relaxed text-muted">
-          AI 層採可抽換架構：轉寫與推理模型集中在單一模組，之後可切換
-          Anthropic Claude、AWS Bedrock、Azure OpenAI 等更嚴格的企業方案，產品端不需改動。
+          目前測試版先把原本的 AWS Bedrock 知識庫問答切到 OpenAI GPT API；之後要切回
+          Bedrock 或 Azure OpenAI，只需要換 server provider，產品端不需改動。
         </p>
       </Card>
 
@@ -79,20 +88,21 @@ export default function SettingsPage() {
           </span>
         </SectionTitle>
         <p className="text-[13px] text-ink-2">
-          目前工作區：{deals.length.toLocaleString()} 筆案件、{meetings.length} 場會議（含確定性生成的歷史母體）。
+          目前工作區：{deals.length.toLocaleString()} 筆案件、{meetings.length} 場會議（預設為 30 筆跨部門聯動資料）。
         </p>
-        <button
-          onClick={() => {
-            resetDemo();
-            setResetDone(true);
-            setTimeout(() => setResetDone(false), 2500);
-          }}
-          className="mt-3 flex items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-2 transition hover:border-primary/40 hover:text-primary"
-        >
-          <RefreshCw size={13} className={resetDone ? "animate-spin" : ""} />
-          {resetDone ? "已重設！" : "一鍵重設示範資料"}
-        </button>
-        <p className="mt-2 text-xs text-muted">Demo 前按一下，回到乾淨的初始狀態（新增的會議與案件會清除）。</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            onClick={() => void runReset()}
+            disabled={resetting}
+            className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-4 py-2 text-xs font-bold text-ink-2 transition hover:border-primary/40 hover:text-primary disabled:opacity-50"
+          >
+            <RefreshCw size={13} className={resetting ? "animate-spin" : ""} />
+            {resetDone ? "已重設 30 筆！" : "一鍵重設 30 筆預設資料"}
+          </button>
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          這會清空目前瀏覽器工作區與知識庫，回到 30 筆跨部門完整資料。
+        </p>
       </Card>
     </div>
   );

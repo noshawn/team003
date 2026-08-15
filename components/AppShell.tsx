@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useSales } from "@/lib/store";
 import { checkAiLive } from "@/lib/ai/client";
+import { WorkspaceAnalysisStrip } from "@/components/PipelineAnalysis";
 
 const NAV = [
   { href: "/", label: "總覽", icon: LayoutDashboard },
@@ -36,7 +37,22 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     seedIfNeeded();
     checkAiLive().then(setAiLive);
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      if (process.env.NODE_ENV === "development") {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {});
+        if ("caches" in window) {
+          caches
+            .keys()
+            .then((keys) =>
+              Promise.all(keys.filter((k) => k.startsWith("sales-next")).map((k) => caches.delete(k)))
+            )
+            .catch(() => {});
+        }
+      } else {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
     }
   }, [seedIfNeeded, setAiLive]);
 
@@ -88,7 +104,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="hidden items-center gap-2 text-sm text-muted md:flex">
             <Briefcase size={15} />
-            星禾創意｜業務團隊工作區
+            桃園新竹｜AI Sales Pipeline 工作區
           </div>
           <div className="flex items-center gap-2.5">
             {/* 視角切換 */}
@@ -115,6 +131,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
         </header>
+
+        {hydrated && <WorkspaceAnalysisStrip />}
 
         <main className="mx-auto w-full max-w-[1180px] flex-1 px-4 pb-24 pt-6 md:px-8 md:pb-10">
           {hydrated ? children : <div className="py-24 text-center text-muted">載入工作區…</div>}

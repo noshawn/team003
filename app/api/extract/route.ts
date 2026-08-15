@@ -7,8 +7,8 @@ const SCHEMA = {
     company: { type: "string" },
     contact: { type: "string" },
     role: { type: "string" },
-    customerType: { type: "string", enum: ["品牌方", "行銷公司", ""] },
-    plan: { type: "string", enum: ["年約方案", "單次專案", ""] },
+    customerType: { type: "string", enum: ["品牌方", "行銷公司", "企業客戶", ""] },
+    plan: { type: "string", enum: ["年約方案", "單次專案", "Pilot 試行", "企業方案", "標準方案", ""] },
     need: { type: "string" },
     budget: { type: "string" },
     stage: { type: "string", enum: ["lead", "meeting", "proposal", "negotiation", "won", "lost"] },
@@ -53,8 +53,8 @@ const SCHEMA = {
 
 const SYSTEM = `你是 B2B 銷售會議的資訊抽取引擎。從逐字稿抽取結構化 CRM 欄位，用繁體中文回答。
 規則：
-- customerType：客戶是品牌／零售／產品公司→「品牌方」；是行銷/廣告/代理商→「行銷公司」；無法判斷→空字串
-- plan：談年度/長期合作→「年約方案」；談單一專案/檔期→「單次專案」
+- customerType：客戶是品牌／零售／產品公司→「品牌方」；是行銷/廣告/代理商→「行銷公司」；一般 B2B 企業、IT、採購、製造、SaaS 導入對象→「企業客戶」；無法判斷→空字串
+- plan：談年度/長期合作→「年約方案」；談單一專案/檔期→「單次專案」；談 pilot/PoC/試行/樣品/NDA→「Pilot 試行」；談 ERP、資料管線、CRM/API/企業系統導入→「企業方案」；明確 standard tier→「標準方案」
 - stage：初次接觸=lead；已進入需求訪談=meeting；已報價或準備提案=proposal；在談合約條件=negotiation
 - decisionMaker：說明決策者是否出席（例：「未到場（總經理）」）
 - budget：保留原始幣別與區間（例：「NT$1,200,000／年」）

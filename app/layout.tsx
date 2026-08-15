@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { DM_Sans, Noto_Sans_TC } from "next/font/google";
 import "./globals.css";
+import "@sales-next/knowledge-base/styles.css";
+import "./kb-styles.css";
 import AppShell from "@/components/AppShell";
 
 const noto = Noto_Sans_TC({

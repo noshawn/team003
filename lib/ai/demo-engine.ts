@@ -1,8 +1,8 @@
 // Demo 備援引擎：沒有 OPENAI_API_KEY（或斷網）時，讓所有 AI 功能仍可完整運作。
-// 1) 任意貼上的逐字稿 → 規則式欄位抽取（正則＋關鍵字啟發）
-// 2) 知識庫問答 → 關鍵字檢索過去會議＋模板化回答（附出處引文）
+// 任意貼上的逐字稿 → 規則式欄位抽取（正則＋關鍵字啟發）。
+// （知識庫問答改由 @sales-next/knowledge-base 模組處理，離線檢索邏輯已移除。）
 
-import { ChatMessage, Meeting, MeetingExtraction, Stage } from "@/lib/types";
+import { MeetingExtraction, Stage } from "@/lib/types";
 
 export function heuristicExtract(raw: string): MeetingExtraction {
   const text = raw.replace(/\s+/g, " ");
@@ -14,31 +14,45 @@ export function heuristicExtract(raw: string): MeetingExtraction {
     text.match(/(?:預算|報價|金額)[^\d]{0,12}(\d+(?:\.\d+)?)\s*萬/) ?? text.match(/(\d{2,4})\s*萬/);
   const budget = budgetMatch ? `NT$${(parseFloat(budgetMatch[1]) * 10000).toLocaleString()}` : "未提及";
 
-  const isAnnual = /年約|年度|全年|長期合作/.test(text);
-  const plan = isAnnual ? "年約方案" : /專案|單次|檔期/.test(text) ? "單次專案" : "";
+  const isPilot = /pilot|PoC|POC|試行|試用|樣品|NDA|demo/.test(text);
+  const isEnterprisePlan = /ERP|CRM|HubSpot|Salesforce|data pipeline|GCP|AWS|API|SLA|managed|standard tier|進銷存/.test(text);
+  const isAnnual = /年約|年度|全年|長期合作|team plan|月費|訂閱|半年/.test(text);
+  const plan = isPilot
+    ? "Pilot 試行"
+    : isAnnual
+        ? "年約方案"
+        : /standard tier|標準/.test(text)
+          ? "標準方案"
+          : isEnterprisePlan
+            ? "企業方案"
+            : /專案|單次|檔期/.test(text)
+              ? "單次專案"
+              : "";
 
   const isAgency = /(行銷公司|代理商|整合行銷|廣告公司|外包|白牌)/.test(text);
-  const customerType = isAgency ? "行銷公司" : company ? "品牌方" : "";
+  const isEnterprise = /(資訊部|採購|ERP|CRM|HubSpot|Salesforce|data pipeline|GCP|AWS|SaaS|企業|供應商|AVL|製造)/.test(text);
+  const customerType = isAgency ? "行銷公司" : isEnterprise ? "企業客戶" : company ? "品牌方" : "";
 
   let stage: Stage = "meeting";
   if (/簽約|合約.*(準備|最終|細節)|拍板/.test(text)) stage = "negotiation";
-  else if (/提案|報價|方案書|估價/.test(text)) stage = "proposal";
+  else if (/提案|報價|方案書|估價|pilot|樣品|NDA|AVL/.test(text)) stage = "proposal";
 
   const objections: string[] = [];
-  if (/太趕|來不及|導入.{0,6}(時間|時程)|時程.{0,4}疑慮/.test(text)) objections.push("導入時間有疑慮");
+  if (/太趕|來不及|導入.{0,6}(時間|時程)|時程.{0,4}疑慮|旺季/.test(text)) objections.push("導入時間有疑慮");
   if (/(價格|報價|預算).{0,8}(高|超出|貴)/.test(text)) objections.push("價格高於預期");
   if (/比價|另外.{0,4}家|其他供應商/.test(text)) objections.push("內部還要比價");
   if (/預算.{0,6}(用完|明年|下季)/.test(text)) objections.push("預算要等下期");
+  if (/資安|security|PII|保存位置|刪除政策|SOC 2|compliance/.test(text)) objections.push("資安審查待確認");
 
   const dmAbsent = /(總經理|老闆|創辦人|決策者|總監)[^。]{0,12}(不在|沒來|未出席|出差|董事會|沒參與|要.{0,3}核准|拍板)/.test(text);
 
   const contact = text.match(/(?:^|[\s，。])([一-龥]{2,3})(?:經理|總監|副理|專員|小姐|先生)/)?.[1] ?? "";
-  const role = text.match(/(行銷經理|品牌經理|行銷總監|專案總監|業務總監|電商負責人|營運長|創辦人|總經理)/)?.[1] ?? "";
+  const role = text.match(/(行銷經理|品牌經理|行銷總監|專案總監|業務總監|電商負責人|營運長|創辦人|總經理|資訊部|資訊主任|採購經理|財務經理|業務副總)/)?.[1] ?? "";
 
   const followUp = text.match(/(三天內|3 天內|一週後|下週[一二三四五]?|明天|兩週內)/)?.[1] ?? "一週內";
 
   const nextActions: string[] = [];
-  if (/寄送|提供|整理.{0,6}(方案|提案|報價|合約|資料|案例|時程)/.test(text)) nextActions.push("寄送承諾的方案／資料");
+  if (/寄送|提供|整理.{0,6}(方案|提案|報價|合約|資料|案例|時程|文件|proposal|compliance)/.test(text)) nextActions.push("寄送承諾的方案／資料");
   if (dmAbsent) nextActions.push("邀請決策者參與下次會議");
   if (!nextActions.length) nextActions.push("安排下一次會議");
 
@@ -52,8 +66,8 @@ export function heuristicExtract(raw: string): MeetingExtraction {
   const competitorMentioned: string[] = [];
   if (/既有供應商|工作室|比價|另外.{0,4}家/.test(text)) competitorMentioned.push("既有供應商／比價對象");
 
-  const contactDepartment = /行銷|品牌/.test(text) ? "行銷" : /業務|銷售/.test(text) ? "業務銷售" : /IT|資訊系統/.test(text) ? "IT資訊" : /財務|預算核准/.test(text) ? "財務" : /總經理|創辦人|執行長/.test(text) ? "經營層" : "";
-  const contactRole = /總經理|創辦人|拍板/.test(text) ? "決策者" : /總監/.test(text) ? "內部推薦人（Champion）" : /經理|負責人/.test(text) ? "使用者" : "";
+  const contactDepartment = /行銷|品牌/.test(text) ? "行銷" : /業務|銷售/.test(text) ? "業務銷售" : /IT|資訊系統|資訊部|security|data/.test(text) ? "IT資訊" : /採購|供應商|AVL/.test(text) ? "營運" : /財務|預算核准/.test(text) ? "財務" : /總經理|創辦人|執行長|副總/.test(text) ? "經營層" : "";
+  const contactRole = /總經理|創辦人|拍板|副總/.test(text) ? "決策者" : /資訊部|security|IT/.test(text) ? "技術把關者" : /總監|champion/.test(text) ? "內部推薦人（Champion）" : /經理|負責人|採購/.test(text) ? "使用者" : "";
 
   const budgetConfirmed = /已確認|沒有問題|可以.{0,3}簽/.test(text) ? "已確認" : /核准|估算|大概|區間/.test(text) ? "估算中" : "未提及";
 
@@ -109,81 +123,6 @@ export function heuristicExtract(raw: string): MeetingExtraction {
   };
 }
 
-// ===== 知識庫問答（離線檢索版） =====
-
-function tokenize(q: string): string[] {
-  const stop = new Set(["上次", "什麼", "多少", "他們", "我們", "公司", "會議", "請問", "的", "是", "嗎", "了", "在", "跟", "有"]);
-  const tokens: string[] = [];
-  const ascii = q.match(/[A-Za-z0-9]{2,}/g) ?? [];
-  tokens.push(...ascii.map((t) => t.toLowerCase()));
-  const zh = q.replace(/[A-Za-z0-9\s，。？！?!]/g, "");
-  for (let i = 0; i < zh.length - 1; i++) {
-    const bi = zh.slice(i, i + 2);
-    if (!stop.has(bi)) tokens.push(bi);
-  }
-  return tokens;
-}
-
-export function retrieveMeetings(question: string, meetings: Meeting[], topK = 3): { meeting: Meeting; score: number; quote: string }[] {
-  const tokens = tokenize(question);
-  const scored = meetings
-    .map((m) => {
-      const hay = [m.title, m.summary.join(" "), m.transcript.map((s) => s.text).join(" "), JSON.stringify(m.extraction ?? {})].join(" ").toLowerCase();
-      let score = 0;
-      for (const t of tokens) if (hay.includes(t)) score += t.length >= 3 ? 3 : 1;
-      // 找最相關的一句引文
-      let quote = m.summary[0] ?? "";
-      let best = 0;
-      for (const segText of m.transcript) {
-        let s = 0;
-        for (const t of tokens) if (segText.text.toLowerCase().includes(t)) s += 1;
-        if (s > best) {
-          best = s;
-          quote = segText.text;
-        }
-      }
-      return { meeting: m, score, quote };
-    })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
-  return scored.slice(0, topK);
-}
-
-export function demoAnswer(question: string, meetings: Meeting[]): ChatMessage {
-  const hits = retrieveMeetings(question, meetings);
-  if (!hits.length) {
-    return {
-      role: "assistant",
-      content: "在目前的會議紀錄裡找不到相關內容。可以試著問特定客戶（例如「沐日食品的預算是多少？」），或先新增一場會議。",
-    };
-  }
-  const top = hits[0];
-  const ex = top.meeting.extraction;
-  const parts: string[] = [];
-
-  if (/預算|多少錢|金額|報價/.test(question) && ex) {
-    parts.push(`根據「${top.meeting.title}」的紀錄，${ex.company}的預算是 **${ex.budget}**。`);
-  } else if (/objection|異議|疑慮|擔心|在意/.test(question) && ex) {
-    parts.push(`${ex.company}目前的主要疑慮：${ex.objections.length ? ex.objections.map((o) => `**${o}**`).join("、") : "紀錄中沒有明確異議"}。`);
-  } else if (/下一步|接下來|怎麼追|follow/.test(question) && ex) {
-    parts.push(`${ex.company}的下一步行動：${ex.nextActions.map((a) => `**${a}**`).join("、")}（follow-up：${ex.followUpDate}）。`);
-  } else if (/決策|老闆|總經理|拍板/.test(question) && ex) {
-    parts.push(`${ex.company}的決策者狀態：**${ex.decisionMaker}**。`);
-  } else if (ex) {
-    parts.push(
-      `找到最相關的是「${top.meeting.title}」：${ex.company}／${ex.contact}（${ex.role}），需求為${ex.need}，目前階段「${stageZh(ex.stage)}」，預算 ${ex.budget}。`
-    );
-  } else {
-    parts.push(`找到最相關的是「${top.meeting.title}」。`);
-  }
-
-  return {
-    role: "assistant",
-    content: parts.join("\n\n"),
-    sources: hits.map((h) => ({ meetingId: h.meeting.id, title: h.meeting.title, quote: h.quote })),
-  };
-}
-
-function stageZh(s: string) {
+function stageZh(s: string): string {
   return ({ lead: "接觸", meeting: "已約會議", proposal: "提案中", negotiation: "談判中", won: "成交", lost: "流失" } as Record<string, string>)[s] ?? s;
 }
